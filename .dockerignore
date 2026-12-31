@@ -1,0 +1,6 @@
+*
+!requirements.txt
+!bloom_supply_chain_analysis/
+!bloom_supply_chain_analysis/**
+**/__pycache__/
+**/*.pyc

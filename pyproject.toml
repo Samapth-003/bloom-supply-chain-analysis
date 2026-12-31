@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bloom-supply-chain-analysis"
+version = "0.1.0"
+description = "Bloom Supply Chain Analysis"
+requires-python = ">=3.11"
+dependencies = ["pydantic>=2.10,<3"]
+
+[project.optional-dependencies]
+service = ["fastapi==0.141.1", "uvicorn==0.52.1"]
+
+[tool.setuptools]
+packages = ["bloom_supply_chain_analysis"]
+
+[tool.setuptools.package-data]
+bloom_supply_chain_analysis = ["*.json"]
