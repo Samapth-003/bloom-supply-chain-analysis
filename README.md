@@ -1,74 +1,61 @@
 # Bloom Supply Chain Analysis
 
-Bloom · Phase 1 · Module 16 · API v1
+Which companies supply which, who depends on a single supplier, and who is affected if one stops.
 
-Treats entity as supplier and customer as recipient. Returns direct suppliers, direct customers and distinct second-tier suppliers. Self-relationships are rejected. Send both ends of the graph for complete coverage. Use the unfiltered view for incoming edges.
+It is one of the independent Bloom functions. It works alone, has no dependencies, and runs in any current browser and in Node 22.13 or newer.
 
-## Import from another project
+## Use it
 
-Run `python -m pip install .` in this checkout. The library requires Python 3.11+ and Pydantic. It imports no other Bloom repository.
+**In a browser.** Open `index.html` from any web host, including GitHub Pages. It starts with sample or bundled data. Records you add stay in that browser. On a phone, choose "Add to Home Screen" to keep it as an app. After the first visit it also opens without a connection.
 
-```python
-import json
-from importlib.resources import files
-from bloom_supply_chain_analysis import run, Record
-
-rows = json.loads(
-    files("bloom_supply_chain_analysis")
-    .joinpath("sample.json")
-    .read_text(encoding="utf-8")
-)
-print(run(rows))
-print(Record.model_json_schema())
-```
-
-Use `run(records)` with 1–5,000 dictionaries. It validates, normalizes timestamps, removes exact duplicates, orders by publication time and computes the summary. For updates to the same entity and UID, send one version per batch. No server or database is required for the Python call.
-
-## Standalone service
-
-In a fresh environment run `python -m pip install -r requirements.txt`, then `python -m unittest discover -s tests -v`. Start the service from this directory.
+**As a service**, when several devices should share the same data:
 
 ```sh
-export SERVICE_KEY="$(python -c 'import secrets;print(secrets.token_urlsafe(40))')"
-export DEMO=1
-export MODULE_DB=data/demo.db
-python -m bloom_supply_chain_analysis
+npm start
 ```
 
-PowerShell equivalent
+This starts a sample workspace at http://127.0.0.1:8316/ and prints a key for this run. For real data, choose a long random key and keep it private:
 
-```powershell
-$env:SERVICE_KEY = python -c "import secrets;print(secrets.token_urlsafe(40))"
-$env:DEMO = "1"
-$env:MODULE_DB = "data/demo.db"
-python -m bloom_supply_chain_analysis
+```sh
+MODE=live SERVICE_KEY="paste-32-or-more-characters" npm start
 ```
 
-The server binds to `127.0.0.1:8316`. Set `PORT` to change it. Check `GET /healthz` for module identity. In a private application, configure a durable random service key, set `DEMO=0`, and use a separate database for real data. Keep the service on a private network.
+Add `BIND=0.0.0.0` to reach it from a phone on the same network, then open `http://<this computer's address>:8316/`. Everyone with the key can read and change the data. Outside your own network, put it behind HTTPS.
 
-| Endpoint | Operation |
-| --- | --- |
-| GET /v1/schema | Record JSON schema |
-| POST /v1/ingest | Atomically validate and save a JSON array |
-| GET /v1/view | Return records and summary with optional entity, limit and offset |
+**In your own code:**
 
-Send `Authorization: Bearer <SERVICE_KEY>` for all data endpoints. The maximum page size is 5,000. Aggregates cover the returned page. The REST wrapper in `runtime.py` ships with this package so you can deploy it independently. Domain changes normally belong in `domain.py`.
+```js
+import { parseBatch } from "./shared/bloom-core.js";
+import { record, summarize } from "./src/index.js";
 
-## One fictional record
-
-```json
-{
-  "uid": "demo-16-1",
-  "entity": "IN-0005",
-  "at": "2026-12-18T15:30:00+05:30",
-  "source": "Example supplier statement",
-  "customer": "IN-0002",
-  "product": "Solar substrates"
-}
+const records = parseBatch(record, rows);
+console.log(summarize(records));
 ```
 
-All input timestamps must include a UTC offset. A source URL is optional. Use the same stable company IDs as the central directory. Economic series use country codes. Keep real records and credentials out of commits.
+## What it does
 
-## Delivery
+- Shows suppliers, suppliers of suppliers, and customers.
+- Traces every company reached if a supplier stops, with the path.
+- Finds products with one known supplier, and companies that supply each other in a loop.
+- Uses the latest disclosure of each link, and drops links that have ended.
 
-Pull requests and pushes to main run tests and build a wheel and Docker image. A version tag such as `v0.1.0` also triggers image publication to GitHub Container Registry when the repository has the required permissions. Docker listens on internal port 8300. Mount persistent writable storage at `/state`. See the infrastructure repository for gateway configuration.
+## Real data
+
+There is no free database of Indian supply links. Record them from annual reports, rating notes and order announcements, with the source of each.
+
+You can import CSV or JSON on the page. Dates are read day first, a time without a zone is Indian time, and a column such as `revenue (crore)` is converted to rupees.
+
+## Files
+
+| File | Purpose |
+|---|---|
+| `src/index.js` | The rules. No network, storage or clock |
+| `src/page.js` | The page |
+| `src/import.js`, `src/kit.js` | File import, saving and forms |
+| `src/sample.json` | Invented sample records |
+| `shared/` | Common Bloom files. Change them in bloom-infrastructure, not here |
+| `server.js` | The optional service |
+
+The service speaks Bloom contract v2: `GET /healthz`, `GET /v2/schema`, `GET /v2/view`, `GET /v2/stream` and `POST /v2/ingest`. Run the tests with `npm test`.
+
+Bloom gives information, not investment advice.
