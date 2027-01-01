@@ -1,5 +1,5 @@
 import { BloomError, formatIST, parseBatch, recordKey, stableStringify, toIST } from "../shared/bloom-core.js";
-import { badge, clear, connectFrame, download, errorText, h, mountPage, notice, readFile, storage, toCSV, toast } from "../shared/bloom-ui.js";
+import { badge, clear, connectFrame, download, errorText, h, mountPage, notice, readFile, saveThroughDashboard, storage, toCSV, toast } from "../shared/bloom-ui.js";
 import { flatten, importRows, templateColumns, toRecord } from "./import.js";
 
 /* ------------------------------------------------ records kept on this device */
@@ -52,10 +52,11 @@ async function createWorkspace({ manifest, rules, bundled }) {
   ws.reset = async () => { await keep(null); use(bundled.place, bundled.records); };
   ws.add = async (rows) => {
     let received = 0, changed = 0;
-    if (ws.place === "frame") throw new BloomError("FORBIDDEN", "Open this function on its own to add records");
+    if (ws.place === "frame" && !ws.canSave) throw new BloomError("FORBIDDEN", "Open this function on its own to add records");
     const parts = [];
     for (let i = 0; i < rows.length; i += 5000) parts.push(parseBatch(rules.record, rows.slice(i, i + 5000)));
     if (!parts.length) throw new BloomError("INVALID_INPUT", "There is nothing to add");
+    if (ws.place === "frame") return saveThroughDashboard(parts.flat());
     if (ws.place === "server") {
       for (let i = 0; i < parts.length; i += 1) {
         const result = await call("v2/ingest", { method: "POST", body: JSON.stringify(parts[i]) });
@@ -228,7 +229,7 @@ const PLACES = {
 function dataPanel({ ws, manifest, rules, form, about, sources = [] }) {
   const status = h("div", { class: "stack" }), actions = h("div", { class: "row" }), connect = h("div", {}), result = h("div", { "aria-live": "polite" });
   const say = (r, note = "") => {
-    const text = `${r.received} ${r.received === 1 ? "record" : "records"} read, ${r.changed} new or changed.${r.replacedSample ? " The sample data is gone." : ""} ${note}`.trim();
+    const text = `${r.received} ${r.received === 1 ? "record" : "records"} read, ${r.changed} new or changed.${r.companies ? ` ${r.companies} new ${r.companies === 1 ? "company was" : "companies were"} added to your list.` : ""}${r.replacedSample ? " The sample data is gone." : ""} ${note}`.trim();
     clear(result, notice(text)); toast(text);
   };
   const picker = h("input", { type: "file", accept: ".csv,.json,text/csv,application/json", class: "sr", tabindex: "-1", "aria-hidden": "true", onchange: async () => {
@@ -242,9 +243,11 @@ function dataPanel({ ws, manifest, rules, form, about, sources = [] }) {
   } });
   const name = manifest.repository;
   const draw = () => {
-    clear(status, h("p", {}, PLACES[ws.place]), ws.offline ? notice("The service is not answering. These are the last records received. Trying again.", "warn") : null);
-    clear(actions, ws.place === "frame" ? null : h("button", { type: "button", onclick: () => picker.click() }, "Import CSV or JSON"),
-      ws.place === "frame" ? null : h("button", { type: "button", class: "plain", onclick: () => download(`${name}-template.csv`, toCSV(templateColumns(rules), []), "text/csv") }, "Blank CSV"),
+    const fixed = ws.place === "frame" && !ws.canSave;
+    formBox?.toggleAttribute("hidden", fixed);
+    clear(status, h("p", {}, PLACES[ws.place], ws.place === "frame" && ws.canSave ? " What you add here is saved there." : ""), ws.offline ? notice("The service is not answering. These are the last records received. Trying again.", "warn") : null);
+    clear(actions, fixed ? null : h("button", { type: "button", onclick: () => picker.click() }, "Import CSV or JSON"),
+      fixed ? null : h("button", { type: "button", class: "plain", onclick: () => download(`${name}-template.csv`, toCSV(templateColumns(rules), []), "text/csv") }, "Blank CSV"),
       ws.records.length ? h("button", { type: "button", class: "plain", onclick: () => { const cols = Object.keys(rules.record.schema.properties).flatMap((k) => (k === "source" ? ["source", "sourceUrl"] : [k])); download(`${name}.csv`, toCSV(cols, ws.records.map(flatten)), "text/csv"); } }, "Download CSV") : null,
       ws.records.length ? h("button", { type: "button", class: "plain", onclick: () => download(`${name}.json`, JSON.stringify(ws.records, null, 1)) }, "Download JSON") : null,
       ws.place === "device" ? h("button", { type: "button", class: "plain", onclick: remove }, "Delete my records") : null,
@@ -265,11 +268,11 @@ function dataPanel({ ws, manifest, rules, form, about, sources = [] }) {
     armed = 0;
     await ws.reset(); clear(result, notice("Your records were deleted from this browser."));
   };
+  const formBox = form ? h("details", { class: "as-table" }, h("summary", {}, form.title ?? "Add a record by hand"), h("div", { style: { padding: "12px 0" } }, recordForm({ rules, ...form, onsubmit: async (row) => say(await ws.add([toRecord(rules, row, { now: toIST(Date.now()) })])) }))) : null;
   ws.addEventListener("change", draw);
   draw();
-  const formBox = form ? h("details", { class: "as-table" }, h("summary", {}, form.title ?? "Add a record by hand"), h("div", { style: { padding: "12px 0" } }, recordForm({ rules, ...form, onsubmit: async (row) => say(await ws.add([toRecord(rules, row, { now: toIST(Date.now()) })])) }))) : null;
   return h("section", { class: "panel", "aria-labelledby": "data-title" }, h("header", {}, h("h2", { id: "data-title" }, "Your data")),
-    h("div", { class: "body stack" }, status, actions, picker, result, connect, ws.place === "frame" ? null : formBox,
+    h("div", { class: "body stack" }, status, actions, picker, result, connect, formBox,
       about || sources.length ? h("details", { class: "as-table" }, h("summary", {}, "Where can real data come from?"), h("div", { class: "stack", style: { "padding-block": "8px" } }, about, sources.map((s) => h("p", {}, h("b", {}, `${s.name}. `), s.terms)))) : null));
 }
 
@@ -309,6 +312,7 @@ export async function startPage({ rules, draw, form, about, sources, places, seg
     main.append(dataPanel({ ws, manifest, rules, form, about, sources }));
     const framed = connectFrame(({ input, context }) => {
       frame = { context: context ?? {} };
+      ws.canSave = Boolean(context?.canSave);
       const rows = Array.isArray(input) ? input : input?.records ?? input?.view?.records;
       if (Array.isArray(rows)) ws.fromFrame(rows.map((r) => rules.record.parse(r))); else paint();
     });
